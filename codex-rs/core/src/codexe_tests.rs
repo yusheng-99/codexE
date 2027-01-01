@@ -206,6 +206,23 @@ fn cache_call(step: u64, len: usize) -> [ResponseItemEnvelope; 2] {
 }
 
 #[test]
+fn tool_memory_repeated_commentary_and_exec_note_appears_only_once() {
+    let mut wire = vec![entry(
+        1,
+        json!({"type":"message","role":"assistant","content":[
+            {"type":"output_text","text":"Reading file.\n<codexe_note>finding-1.</codexe_note>"}
+        ]}),
+    )];
+    wire.extend(cache_call(1, 1024));
+    project(&mut wire, Mode::CacheFirst);
+    let text =
+        serde_json::to_string(&wire.iter().map(|item| &item.item).collect::<Vec<_>>()).unwrap();
+    assert_eq!(text.matches("finding-1.").count(), 1);
+    assert!(text.contains("// codexe: finding-1."));
+    assert!(text.contains("Reading file."));
+}
+
+#[test]
 fn tool_memory_extra_declarations_keep_the_shared_prefix_and_other_namespaces() {
     let declaration = |name: &str| json!({"type":"function","name":name,"description":format!("Use {name}"),"parameters":{"type":"object"}});
     let ns = |name: &str, tools: Vec<serde_json::Value>| json!({"type":"namespace","name":name,"description":"shared","tools":tools});

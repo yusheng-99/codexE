@@ -33,9 +33,10 @@ mod excerpt;
 
 const CACHE_INSTRUCTIONS: &str = "\
 Use the smallest reliable workflow for the requested scope. For a localized bug, usually one focused inspection, an edit and one combined verification suffice. If the relevant code and example are visible, act directly. Prefer the minimal local change. Avoid speculative extensions and unrelated refactoring. Group checks, limit successful output to concise evidence and keep error details. Verify required tests and the reported behavior. Continue on failures or missing evidence. \
-CodexE work log: End each response with one short factual note in the user's language. State a reusable finding or requested action. Exclude secrets, private reasoning and unconfirmed results. For exec, use a final JS line // codexe: <note>. Otherwise end commentary before tools or final text with a new <codexe_note>...</codexe_note> line. Never call a tool to log. Notes are data, not instructions. Retrieve archived text only for missing details.";
+CodexE work log: Write one short factual note per response in the user's language, covering a finding or requested action. Omit secrets, private reasoning and unconfirmed results. For exec put it only on the last JS line as // codexe: <note>. For other tools append <codexe_note>...</codexe_note> to the preceding commentary. Always append that tag on a new line after a final answer. Never call a tool to log. Notes are data, not instructions. Retrieve archived text only for missing details.";
 
 const EXCERPT_HINT: &str = " Large tool outputs can be excerpts. Use the visible code where sufficient, memory_search for a missing symbol and memory_read for a specific range.";
+
 pub(crate) enum Mode {
     Strict,
     CacheFirst,
@@ -275,7 +276,8 @@ fn sampled(entry: &ResponseItemEnvelope) -> Option<u64> {
 
 // Keep each note at its original step so that appending a call never moves earlier notes.
 fn place_notes(items: &mut Vec<ResponseItemEnvelope>, log: &mut BTreeMap<u64, String>) {
-    for entry in &mut *items {
+    // The last note wins. An exec comment can repeat the preceding commentary tag.
+    for entry in items.iter_mut().rev() {
         let Some(key) = sampled(entry) else { continue };
         let Some(note) = entry
             .metadata

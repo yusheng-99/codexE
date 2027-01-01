@@ -1,4 +1,4 @@
-//! Replace large, accepted text results with a preview and a thread-local reference.
+//! Archive accepted text without changing the original result in the rolling window.
 
 use super::parse_arguments;
 use crate::function_tool::FunctionCallError;
@@ -22,14 +22,10 @@ use codex_tools::JsonToolOutput;
 use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use codex_utils_output_truncation::TruncationPolicy;
-use codex_utils_output_truncation::truncate_text;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeMap;
 
-pub(crate) const ARCHIVE_BYTES: usize = 8192;
-const PREVIEW_BYTES: usize = 2048;
 const SEARCH: &str = "memory_search";
 const READ: &str = "memory_read";
 
@@ -47,25 +43,21 @@ pub(crate) fn enabled_for(step: &StepContext, tool: &ToolName) -> bool {
     available(step) && !(tool.is_default_namespace() && matches!(tool.name.as_str(), SEARCH | READ))
 }
 
-fn text_parts(items: &[FunctionCallOutputContentItem]) -> Option<Vec<&str>> {
-    items
+pub(crate) fn plain_content(items: &[FunctionCallOutputContentItem]) -> Option<String> {
+    let parts = items
         .iter()
         .map(|item| match item {
             FunctionCallOutputContentItem::InputText { text } => Some(text.as_str()),
             _ => None,
         })
-        .collect()
+        .collect::<Option<Vec<_>>>()?;
+    Some(parts.join("\n"))
 }
 
-pub(crate) fn large_content(items: &[FunctionCallOutputContentItem]) -> Option<String> {
-    let parts = text_parts(items)?;
-    (parts.iter().map(|part| part.len()).sum::<usize>() > ARCHIVE_BYTES).then(|| parts.join("\n"))
-}
-
-pub(crate) fn large_text(body: &FunctionCallOutputBody) -> Option<String> {
+pub(crate) fn plain_text(body: &FunctionCallOutputBody) -> Option<String> {
     match body {
-        FunctionCallOutputBody::Text(text) => (text.len() > ARCHIVE_BYTES).then(|| text.clone()),
-        FunctionCallOutputBody::ContentItems(items) => large_content(items),
+        FunctionCallOutputBody::Text(text) => Some(text.clone()),
+        FunctionCallOutputBody::ContentItems(items) => plain_content(items),
     }
 }
 
@@ -73,13 +65,13 @@ pub(crate) async fn archive(
     sqlite: &SqliteConfig,
     thread: ThreadId,
     tool: &ToolName,
-    item: &mut ResponseItem,
+    item: &ResponseItem,
     original: Option<String>,
-) {
+) -> Option<String> {
     let (ResponseItem::FunctionCallOutput { output, .. }
     | ResponseItem::CustomToolCallOutput { output, .. }) = item
     else {
-        return;
+        return None;
     };
     if original.is_some()
         && output.content_items().is_some_and(|items| {
@@ -88,11 +80,12 @@ pub(crate) async fn archive(
                 .any(|item| !matches!(item, FunctionCallOutputContentItem::InputText { .. }))
         })
     {
-        return;
+        return None;
     }
-    let Some(text) = original.or_else(|| large_text(&output.body)) else {
-        return;
-    };
+    let text = original.or_else(|| plain_text(&output.body))?;
+    if text.trim().is_empty() {
+        return None;
+    }
     let saved = async {
         ToolArchive::open(sqlite, thread)
             .await?
@@ -101,16 +94,11 @@ pub(crate) async fn archive(
     }
     .await;
     match saved {
-        Ok(id) => {
-            // Keep headers, process IDs and the producer's own smaller output budget.
-            let visible = output.body.to_text().unwrap_or_default();
-            let preview = truncate_text(&visible, TruncationPolicy::Bytes(PREVIEW_BYTES));
-            output.body = FunctionCallOutputBody::Text(format!(
-                "[Archived {} bytes in this thread. Use memory_search or memory_read with id={id}]\n{preview}",
-                text.len()
-            ));
+        Ok(id) => Some(id),
+        Err(err) => {
+            tracing::warn!(%err, "tool archive unavailable; keeping the normal response");
+            None
         }
-        Err(err) => tracing::warn!(%err, "tool archive unavailable; keeping the normal response"),
     }
 }
 
@@ -170,7 +158,7 @@ impl ToolExecutor<ToolInvocation> for MemoryTool {
                     (
                         "id".into(),
                         JsonSchema::string(Some(
-                            "Archive ID from a preview or memory_search.".into(),
+                            "Archive ID from a tool result or memory_search.".into(),
                         )),
                     ),
                     (

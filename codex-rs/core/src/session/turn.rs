@@ -1,3 +1,4 @@
+use codex_utils_stream_parser::StreamTextParser;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::ops::ControlFlow;
@@ -2139,7 +2140,7 @@ async fn run_sampling_request(
         };
         let modalities = &step_context.settings.model_info.input_modalities;
         let mut ran_pre_compact = false;
-        let (projected, has_audio) = loop {
+        let (mut projected, has_audio) = loop {
             let prompt = input
                 .history
                 .clone()
@@ -2189,6 +2190,9 @@ async fn run_sampling_request(
             responses_metadata.sampling_request_id = Some(sampling_request.id);
             (responses_metadata.predecessor_response_ids, reports) =
                 input.pending_reports.prepare(source, &projected);
+        }
+        if crate::codexe::enabled(&step_context) {
+            crate::codexe::project(&mut projected);
         }
         let mut prompt_input = projected
             .into_iter()
@@ -3364,6 +3368,7 @@ async fn try_run_sampling_request(
         .turn_timing_state
         .track_sampled_text(&cancellation_token);
     let mut assistant_message_stream_parsers = AssistantMessageStreamParsers::new(plan_mode);
+    let mut note_filter = crate::codexe::enabled(&step_context).then(crate::codexe::note_parser);
     let mut plan_mode_state =
         plan_mode.then(|| PlanModeStreamState::new(unfinished_plan_id.clone()));
     let defer_streamed_turn_items_for_contributors =
@@ -3551,7 +3556,13 @@ async fn try_run_sampling_request(
                         .insert(codex_api::ResponseId(response_id));
                 }
             }
-            ResponseEvent::OutputItemDone(item) => {
+            ResponseEvent::OutputItemDone(mut item) => {
+                let mut step_context = Arc::clone(&step_context);
+                if note_filter.is_some()
+                    && let Some(note) = crate::codexe::take_note(&mut item)
+                {
+                    Arc::make_mut(&mut step_context).codexe_summary = Some(note);
+                }
                 *saw_output |= responses_metadata.sampling_request_id.is_some();
                 between_items = true;
                 // Serving emits one final value immediately before this item's completion.
@@ -3591,6 +3602,21 @@ async fn try_run_sampling_request(
                     && matches!(previous, TurnItem::AgentMessage(_))
                 {
                     let item_id = previous.id();
+                    if let Some(filter) = &mut note_filter {
+                        let tail = filter.finish().visible_text;
+                        if !tail.is_empty() {
+                            let parsed =
+                                assistant_message_stream_parsers.parse_delta(&item_id, &tail);
+                            emit_streamed_assistant_text_delta(
+                                &sess,
+                                &turn_context,
+                                plan_mode_state.as_mut(),
+                                &item_id,
+                                parsed,
+                            )
+                            .await;
+                        }
+                    }
                     flush_assistant_text_segments_for_item(
                         &sess,
                         &turn_context,
@@ -3775,6 +3801,10 @@ async fn try_run_sampling_request(
                         && let Some(raw_text) = raw_assistant_output_text_from_item(&item)
                     {
                         let item_id = turn_item.id();
+                        let raw_text = match &mut note_filter {
+                            Some(filter) => filter.push_str(&raw_text).visible_text,
+                            None => raw_text,
+                        };
                         let mut seeded =
                             assistant_message_stream_parsers.seed_item_text(&item_id, &raw_text);
                         if let TurnItem::AgentMessage(agent_message) = &mut turn_item {
@@ -4008,6 +4038,10 @@ async fn try_run_sampling_request(
                 {
                     let item_id = active.id();
                     if matches!(active, TurnItem::AgentMessage(_)) {
+                        let delta = match &mut note_filter {
+                            Some(filter) => filter.push_str(&delta).visible_text,
+                            None => delta,
+                        };
                         let parsed = assistant_message_stream_parsers.parse_delta(&item_id, &delta);
                         emit_streamed_assistant_text_delta(
                             &sess,

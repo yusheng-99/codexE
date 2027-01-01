@@ -252,7 +252,7 @@ impl ToolOutput for McpToolOutput {
         let payload = self
             .result
             .as_function_call_output_payload(self.output_mode);
-        super::handlers::tool_memory::large_text(&payload.body)
+        super::handlers::tool_memory::plain_text(&payload.body)
     }
 
     fn tool_result_metadata(&self) -> ToolResultMetadata {
@@ -520,9 +520,6 @@ pub struct ExecCommandToolOutput {
 
 impl ToolOutput for ExecCommandToolOutput {
     fn text_before_truncation(&self) -> Option<String> {
-        if self.raw_output.text.len() <= super::handlers::tool_memory::ARCHIVE_BYTES {
-            return None;
-        }
         let header = self.response_header();
         let omitted = self.raw_output.omitted_bytes;
         let text = &self.raw_output.text;

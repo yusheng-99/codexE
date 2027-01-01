@@ -4,11 +4,12 @@ use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolOutput;
 use crate::unified_exec::output::CapturedStream;
 use codex_utils_absolute_path::test_support::PathExt;
+use codex_utils_output_truncation::TruncationPolicy;
 use pretty_assertions::assert_eq;
 
 #[test]
 fn tool_memory_separates_adjacent_text_parts() {
-    let first = "x".repeat(ARCHIVE_BYTES);
+    let first = "small".to_string();
     let parts = [
         FunctionCallOutputContentItem::InputText {
             text: first.clone(),
@@ -17,7 +18,7 @@ fn tool_memory_separates_adjacent_text_parts() {
             text: "next".into(),
         },
     ];
-    assert_eq!(large_content(&parts), Some(format!("{first}\nnext")));
+    assert_eq!(plain_content(&parts), Some(format!("{first}\nnext")));
 }
 
 #[tokio::test]
@@ -46,7 +47,7 @@ async fn tool_memory_keeps_call_identity_and_recovers_the_middle_before_truncati
         hook_command: None,
         tool_cwd: None,
     };
-    let mut item: ResponseItem = exec
+    let item: ResponseItem = exec
         .to_response_item(
             "call-1",
             &ToolPayload::Function {
@@ -58,14 +59,15 @@ async fn tool_memory_keeps_call_identity_and_recovers_the_middle_before_truncati
         panic!()
     };
     assert!(!output.text_content().unwrap().contains("E_QUEUE_17"));
-    archive(
+    let id = archive(
         &sqlite,
         thread,
         &ToolName::plain("exec_command"),
-        &mut item,
+        &item,
         exec.text_before_truncation(),
     )
-    .await;
+    .await
+    .unwrap();
     let ResponseItem::FunctionCallOutput {
         call_id, output, ..
     } = item
@@ -74,13 +76,14 @@ async fn tool_memory_keeps_call_identity_and_recovers_the_middle_before_truncati
     };
     assert_eq!(call_id.as_deref(), Some("call-1"));
     assert_eq!(output.success, Some(true));
-    let preview = output.text_content().unwrap();
-    assert!(preview.contains("session ID 1234"));
-    assert!(!preview.contains("E_QUEUE_17"));
+    let original = output.text_content().unwrap();
+    assert!(original.contains("session ID 1234"));
+    assert!(!original.contains("E_QUEUE_17"));
+    assert!(!original.contains("Archived"));
     let db = ToolArchive::open(&sqlite, thread).await?;
     let hits = db.search("中间错误").await?;
     assert_eq!(hits.len(), 1);
-    assert!(preview.contains(&hits[0].id));
+    assert_eq!(id, hits[0].id);
     assert!(
         db.read(&hits[0].id, hits[0].offset.try_into()?, 100)
             .await?
@@ -92,7 +95,7 @@ async fn tool_memory_keeps_call_identity_and_recovers_the_middle_before_truncati
 }
 
 #[tokio::test]
-async fn tool_memory_skips_small_and_mixed_results_and_fails_open() -> anyhow::Result<()> {
+async fn tool_memory_skips_empty_and_mixed_results_and_fails_open() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
     let sqlite = SqliteConfig::new_for_testing(home.path().abs());
     let thread = ThreadId::new();
@@ -101,11 +104,11 @@ async fn tool_memory_skips_small_and_mixed_results_and_fails_open() -> anyhow::R
     };
     let tool = ToolName::plain("test");
     for data in [
-        FunctionToolOutput::from_text("x".repeat(ARCHIVE_BYTES), Some(true)),
+        FunctionToolOutput::from_text(String::new(), Some(true)),
         FunctionToolOutput::from_content(
             vec![
                 FunctionCallOutputContentItem::InputText {
-                    text: "x".repeat(ARCHIVE_BYTES + 1),
+                    text: "visible".into(),
                 },
                 FunctionCallOutputContentItem::EncryptedContent {
                     encrypted_content: "private".into(),
@@ -115,18 +118,21 @@ async fn tool_memory_skips_small_and_mixed_results_and_fails_open() -> anyhow::R
         ),
     ] {
         let before: ResponseItem = data.to_response_item("call", &payload).into();
-        let mut item = before.clone();
-        archive(&sqlite, thread, &tool, &mut item, None).await;
-        assert_eq!(item, before);
+        assert!(
+            archive(&sqlite, thread, &tool, &before, None)
+                .await
+                .is_none()
+        );
     }
     // A file in place of the archive directory forces a storage failure.
     std::fs::write(home.path().join("tool-archives"), [])?;
-    let before: ResponseItem =
-        FunctionToolOutput::from_text("x".repeat(ARCHIVE_BYTES + 1), Some(false))
-            .to_response_item("call", &payload)
-            .into();
-    let mut item = before.clone();
-    archive(&sqlite, thread, &tool, &mut item, None).await;
-    assert_eq!(item, before);
+    let before: ResponseItem = FunctionToolOutput::from_text("small".into(), Some(false))
+        .to_response_item("call", &payload)
+        .into();
+    assert!(
+        archive(&sqlite, thread, &tool, &before, None)
+            .await
+            .is_none()
+    );
     Ok(())
 }

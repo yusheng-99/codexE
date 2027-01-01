@@ -551,7 +551,7 @@ pub enum Feature {
     TokenBudget,
     /// Enables experimental context management.
     ContextManagement,
-    /// Archive large text tool outputs locally for on-demand retrieval.
+    /// Keep recent replies and a per-call log, with local retrieval of older tool text.
     OnDemandMemory,
     /// Track and report a shared token budget across a session's agent threads.
     RolloutBudget,

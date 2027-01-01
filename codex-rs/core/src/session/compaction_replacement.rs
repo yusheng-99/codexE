@@ -22,42 +22,102 @@ use codex_protocol::openai_models::ModelInfo;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::truncate_text;
 
-/// Normal sampling already carries assistant output. Restore it only at a window boundary.
-pub(super) fn retain_last_reply(
+/// Restore actual messages, never a synthetic summary or an orphaned tool result.
+pub(super) fn retain_recent(
     history: &[ResponseItemEnvelope],
     replacement: &mut Vec<ResponseItemEnvelope>,
 ) {
-    let Some((last, text)) = history.iter().rev().find_map(|entry| {
-        if entry
-            .metadata
-            .as_ref()
-            .is_some_and(|m| m.compaction_output || m.client_authored)
-            || is_instruction_turn_boundary(entry)
-        {
-            return None;
+    let mut replies = 0;
+    let mut results = 0;
+    for (pos, entry) in history.iter().enumerate().rev() {
+        if replies >= crate::codexe::RECENT && results >= crate::codexe::RECENT {
+            break;
         }
-        last_assistant_message_from_item(&entry.item, /*plan_mode*/ false).map(|text| (entry, text))
-    }) else {
-        return;
-    };
+        if !can_retain(entry) {
+            continue;
+        }
+        if results < crate::codexe::RECENT
+            && let Some((call_id, output)) = crate::codexe::tool_result(&entry.item)
+        {
+            results += 1;
+            if output.content_items().is_some_and(|parts| {
+                parts.iter().any(|part| {
+                    !matches!(
+                        part,
+                        codex_protocol::models::FunctionCallOutputContentItem::InputText { .. }
+                    )
+                })
+            }) {
+                continue;
+            }
+            let call = history[..pos].iter().rev().find(|previous| {
+                matches!(&previous.item,
+                ResponseItem::FunctionCall { call_id: id, .. }
+                | ResponseItem::CustomToolCall { call_id: id, .. } if id == call_id)
+            });
+            if let Some(call) = call.filter(|call| can_retain(call)) {
+                insert_in_order(replacement, call.clone());
+                insert_in_order(replacement, entry.clone());
+            }
+            continue;
+        }
+        if replies >= crate::codexe::RECENT || is_instruction_turn_boundary(entry) {
+            continue;
+        }
+        let Some(text) = last_assistant_message_from_item(&entry.item, false) else {
+            continue;
+        };
+        replies += 1;
+        let mut reply = entry.clone();
+        let ResponseItem::Message {
+            content,
+            encrypted_content,
+            ..
+        } = &mut reply.item
+        else {
+            continue;
+        };
+        let bounded = truncate_text(
+            &text,
+            TruncationPolicy::Tokens(MAX_RETAINED_AGENT_MESSAGE_TOKENS as usize),
+        );
+        let changed = !matches!(content.as_slice(), [ContentItem::OutputText { text, .. }] if *text == bounded);
+        *encrypted_content = None;
+        *content = vec![ContentItem::OutputText {
+            text: bounded,
+            annotations: None,
+            logprobs: None,
+        }];
+        if changed {
+            reply.item.clear_content_item_kinds();
+            if let Some(metadata) = &mut reply.metadata {
+                metadata.mark_retained_sources_incomplete();
+            }
+        }
+        insert_in_order(replacement, reply);
+    }
+}
+
+fn can_retain(entry: &ResponseItemEnvelope) -> bool {
+    !entry.metadata.as_ref().is_some_and(|meta| {
+        meta.client_authored || meta.compaction_output || meta.retain_across_windows == Some(false)
+    })
+}
+
+fn insert_in_order(replacement: &mut Vec<ResponseItemEnvelope>, original: ResponseItemEnvelope) {
     let sequence = |entry: &ResponseItemEnvelope| entry.metadata.as_ref()?.history_sequence;
-    if last
-        .metadata
-        .as_ref()
-        .is_some_and(|m| m.retain_across_windows == Some(false))
-        || replacement.iter().any(|entry| {
-            sequence(last).is_some_and(|seq| sequence(entry) == Some(seq))
-                || entry.item == last.item
-        })
-    {
+    if replacement.iter().any(|entry| {
+        sequence(&original)
+            .zip(sequence(entry))
+            .map_or_else(|| entry.item == original.item, |(old, new)| old == new)
+    }) {
         return;
     }
-
-    // Keep later instructions and the summary after the original reply, even on asynchronous compaction.
+    // Later user instructions and the compaction summary stay after the retained item.
     let index = replacement
         .iter()
         .position(|entry| {
-            sequence(last)
+            sequence(&original)
                 .zip(sequence(entry))
                 .is_some_and(|(old, new)| new > old)
                 || matches!(
@@ -69,34 +129,7 @@ pub(super) fn retain_last_reply(
                     ContentItem::InputText { text } if compact::is_summary_message(text))))
         })
         .unwrap_or(replacement.len());
-    let mut reply = last.clone();
-    let ResponseItem::Message {
-        content,
-        encrypted_content,
-        ..
-    } = &mut reply.item
-    else {
-        return;
-    };
-    let bounded = truncate_text(
-        &text,
-        TruncationPolicy::Tokens(MAX_RETAINED_AGENT_MESSAGE_TOKENS as usize),
-    );
-    let changed =
-        !matches!(content.as_slice(), [ContentItem::OutputText { text, .. }] if *text == bounded);
-    *encrypted_content = None;
-    *content = vec![ContentItem::OutputText {
-        text: bounded,
-        annotations: None,
-        logprobs: None,
-    }];
-    if changed {
-        reply.item.clear_content_item_kinds();
-        if let Some(metadata) = &mut reply.metadata {
-            metadata.mark_retained_sources_incomplete();
-        }
-    }
-    replacement.insert(index, reply);
+    replacement.insert(index, original);
 }
 
 pub(crate) struct PrefixCompactionInstallation<'a> {

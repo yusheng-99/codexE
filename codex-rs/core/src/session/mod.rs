@@ -5306,6 +5306,7 @@ impl Session {
         let step = Arc::new(StepContext {
             active_collaboration_mode,
             sampled_through_sequence: None,
+            codexe_summary: None,
             native_realtime_origin: Default::default(),
             worker_self_stop: None,
             source_response_id: Default::default(),
@@ -5640,11 +5641,14 @@ impl Session {
                 metadata,
                 started_item,
             } = replacement;
-            if self.enabled(Feature::OnDemandMemory) {
-                compaction_replacement::retain_last_reply(
-                    state.history.annotated_items(),
-                    &mut items,
-                );
+            if self.enabled(Feature::OnDemandMemory)
+                && !state
+                    .session_configuration
+                    .original_config_do_not_use
+                    .ephemeral
+            {
+                compaction_replacement::retain_recent(state.history.annotated_items(), &mut items);
+                crate::codexe::checkpoint(state.history.annotated_items(), &mut items);
             }
             // History assigns sequences on append and on legacy replay. Only newly
             // rendered context in this replacement should receive a prefix ID.

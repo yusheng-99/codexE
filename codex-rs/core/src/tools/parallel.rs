@@ -175,14 +175,22 @@ impl ToolCallRuntime {
                         // Only archive accepted model results, after hooks and outside nested JS calls.
                         let original = result.result.text_before_truncation();
                         let mut response = result.into_response(file_backed_tool_audio);
-                        tool_memory::archive(
+                        if let Some(id) = tool_memory::archive(
                             &step_context.turn.config.sqlite,
                             thread_id,
                             &error_call.tool_name,
-                            &mut response.item,
+                            &response.item,
                             original,
                         )
-                        .await;
+                        .await
+                        {
+                            response
+                                .metadata
+                                .get_or_insert_default()
+                                .codexe
+                                .get_or_insert_default()
+                                .archive_id = Some(id);
+                        }
                         response
                     } else {
                         result.into_response(file_backed_tool_audio)

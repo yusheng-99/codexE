@@ -105,6 +105,13 @@ pub(crate) async fn record_completed_response_item_with_finalized_facts(
             sampled_through_sequence: Some(sequence),
             ..Default::default()
         });
+    if let Some(summary) = &step_context.codexe_summary {
+        metadata
+            .get_or_insert_default()
+            .codexe
+            .get_or_insert_default()
+            .summary = Some(summary.clone());
+    }
     if let Some(handoff) = crate::agent::control::guardian_mcp_handoff(sess, step_context, item) {
         metadata.get_or_insert_default().guardian_mcp_handoff = Some(handoff);
     }

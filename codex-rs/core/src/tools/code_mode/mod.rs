@@ -325,7 +325,7 @@ fn handle_runtime_response(
     }
     let archive = tool_memory::available(step);
     let original = if archive {
-        tool_memory::large_content(&content_items)
+        tool_memory::plain_content(&content_items)
     } else {
         None
     };

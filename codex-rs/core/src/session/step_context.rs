@@ -43,6 +43,8 @@ pub(crate) struct StepContext {
     pub(crate) source_response_id: OnceLock<String>,
     /// Input prefix captured for this normal inference attempt, acknowledged with its output.
     pub(crate) sampled_through_sequence: Option<u64>,
+    /// Set only on the item carrying the model's short work note.
+    pub(crate) codexe_summary: Option<String>,
     /// Input origin frozen when sampling begins; unrelated steers cannot retarget an issued tool.
     pub(crate) native_realtime_origin: codex_extension_api::NativeRealtimeOrigin,
     /// Only tools from this V3 sampling attempt can stop its automatic follow-up.

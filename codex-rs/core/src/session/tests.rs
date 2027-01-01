@@ -310,6 +310,7 @@ impl StepContext {
         Arc::new(Self {
             active_collaboration_mode: settings.active_collaboration_mode(/*previous*/ None),
             sampled_through_sequence: None,
+            codexe_summary: None,
             native_realtime_origin: Default::default(),
             worker_self_stop: None,
             source_response_id: Default::default(),
@@ -4000,7 +4001,7 @@ async fn record_initial_history_reconstructs_forked_transcript() {
 }
 
 #[test]
-fn tool_memory_keeps_one_real_reply_before_newer_instructions() {
+fn tool_memory_keeps_two_real_replies_before_newer_instructions() {
     let entry = |n, item| ResponseItemEnvelope {
         item,
         metadata: Some(CodexHarnessMetadata {
@@ -4028,19 +4029,22 @@ fn tool_memory_keeps_one_real_reply_before_newer_instructions() {
         crate::compact::SUMMARY_PREFIX
     )));
     let mut replacement = vec![first.clone(), next.clone(), marker.clone()];
-    super::compaction_replacement::retain_last_reply(&history, &mut replacement);
-    super::compaction_replacement::retain_last_reply(&history, &mut replacement);
-    assert_eq!(replacement, vec![first, reply.clone(), next, marker]);
+    super::compaction_replacement::retain_recent(&history, &mut replacement);
+    super::compaction_replacement::retain_recent(&history, &mut replacement);
+    assert_eq!(
+        replacement,
+        vec![first, history[1].clone(), reply.clone(), next, marker]
+    );
     reply.metadata.as_mut().unwrap().retain_across_windows = Some(false);
     let mut excluded = Vec::new();
-    super::compaction_replacement::retain_last_reply(&[reply], &mut excluded);
+    super::compaction_replacement::retain_recent(&[reply], &mut excluded);
     assert!(excluded.is_empty());
 }
 
 #[test_case::test_case(true; "enabled")]
 #[test_case::test_case(false; "disabled")]
 #[tokio::test]
-async fn tool_memory_new_context_window_keeps_only_latest_reply(enabled: bool) {
+async fn tool_memory_new_context_window_keeps_two_latest_replies(enabled: bool) {
     let (session, turn, _rx) = make_session_and_context_with_auth_and_config_and_rx(
         CodexAuth::from_api_key("Test API Key"),
         Vec::new(),
@@ -4056,6 +4060,7 @@ async fn tool_memory_new_context_window_keeps_only_latest_reply(enabled: bool) {
             &turn,
             turn.model_info(),
             &[
+                assistant_message("oldest"),
                 assistant_message("older"),
                 assistant_message("the latest reply"),
             ],
@@ -4085,7 +4090,7 @@ async fn tool_memory_new_context_window_keeps_only_latest_reply(enabled: bool) {
     assert_eq!(
         replies,
         if enabled {
-            vec!["the latest reply"]
+            vec!["older", "the latest reply"]
         } else {
             vec![]
         }

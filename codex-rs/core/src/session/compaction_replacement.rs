@@ -5,16 +5,99 @@ use super::CompactionPrefix;
 use super::turn_context::TurnContext;
 use crate::compact;
 use crate::compact::CompactedHistoryMetadata;
+use crate::compact_pending_input::MAX_RETAINED_AGENT_MESSAGE_TOKENS;
 use crate::context::ContextualUserFragment;
 use crate::context::DeveloperInstructions;
 use crate::context::world_state::WorldStateSnapshot;
+use crate::context_manager::is_instruction_turn_boundary;
 use crate::state::SessionState;
+use crate::stream_events_utils::last_assistant_message_from_item;
 use codex_history::ResponseItemEnvelope;
 use codex_login::AuthOwner;
 use codex_prompts::ResolvedModelMessages;
 use codex_protocol::items::TurnItem;
+use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ModelInfo;
+use codex_utils_output_truncation::TruncationPolicy;
+use codex_utils_output_truncation::truncate_text;
+
+/// Normal sampling already carries assistant output. Restore it only at a window boundary.
+pub(super) fn retain_last_reply(
+    history: &[ResponseItemEnvelope],
+    replacement: &mut Vec<ResponseItemEnvelope>,
+) {
+    let Some((last, text)) = history.iter().rev().find_map(|entry| {
+        if entry
+            .metadata
+            .as_ref()
+            .is_some_and(|m| m.compaction_output || m.client_authored)
+            || is_instruction_turn_boundary(entry)
+        {
+            return None;
+        }
+        last_assistant_message_from_item(&entry.item, /*plan_mode*/ false).map(|text| (entry, text))
+    }) else {
+        return;
+    };
+    let sequence = |entry: &ResponseItemEnvelope| entry.metadata.as_ref()?.history_sequence;
+    if last
+        .metadata
+        .as_ref()
+        .is_some_and(|m| m.retain_across_windows == Some(false))
+        || replacement.iter().any(|entry| {
+            sequence(last).is_some_and(|seq| sequence(entry) == Some(seq))
+                || entry.item == last.item
+        })
+    {
+        return;
+    }
+
+    // Keep later instructions and the summary after the original reply, even on asynchronous compaction.
+    let index = replacement
+        .iter()
+        .position(|entry| {
+            sequence(last)
+                .zip(sequence(entry))
+                .is_some_and(|(old, new)| new > old)
+                || matches!(
+                    entry.item,
+                    ResponseItem::Compaction { .. } | ResponseItem::ContextCompaction { .. }
+                )
+                || matches!(&entry.item, ResponseItem::Message { role, content, .. }
+                if role == "user" && content.iter().any(|part| matches!(part,
+                    ContentItem::InputText { text } if compact::is_summary_message(text))))
+        })
+        .unwrap_or(replacement.len());
+    let mut reply = last.clone();
+    let ResponseItem::Message {
+        content,
+        encrypted_content,
+        ..
+    } = &mut reply.item
+    else {
+        return;
+    };
+    let bounded = truncate_text(
+        &text,
+        TruncationPolicy::Tokens(MAX_RETAINED_AGENT_MESSAGE_TOKENS as usize),
+    );
+    let changed =
+        !matches!(content.as_slice(), [ContentItem::OutputText { text, .. }] if *text == bounded);
+    *encrypted_content = None;
+    *content = vec![ContentItem::OutputText {
+        text: bounded,
+        annotations: None,
+        logprobs: None,
+    }];
+    if changed {
+        reply.item.clear_content_item_kinds();
+        if let Some(metadata) = &mut reply.metadata {
+            metadata.mark_retained_sources_incomplete();
+        }
+    }
+    replacement.insert(index, reply);
+}
 
 pub(crate) struct PrefixCompactionInstallation<'a> {
     pub(crate) prefix: CompactionPrefix,

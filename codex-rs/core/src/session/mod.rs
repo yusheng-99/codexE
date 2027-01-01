@@ -5640,6 +5640,12 @@ impl Session {
                 metadata,
                 started_item,
             } = replacement;
+            if self.enabled(Feature::OnDemandMemory) {
+                compaction_replacement::retain_last_reply(
+                    state.history.annotated_items(),
+                    &mut items,
+                );
+            }
             // History assigns sequences on append and on legacy replay. Only newly
             // rendered context in this replacement should receive a prefix ID.
             let fresh = items.iter_mut().filter(|entry| {

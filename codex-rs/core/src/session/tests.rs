@@ -3999,6 +3999,99 @@ async fn record_initial_history_reconstructs_forked_transcript() {
     );
 }
 
+#[test]
+fn tool_memory_keeps_one_real_reply_before_newer_instructions() {
+    let entry = |n, item| ResponseItemEnvelope {
+        item,
+        metadata: Some(CodexHarnessMetadata {
+            history_sequence: Some(n),
+            ..Default::default()
+        }),
+    };
+    let first = entry(1, user_message("first"));
+    let mut reply = entry(3, assistant_message("next, run the tests"));
+    if let ResponseItem::Message { phase, .. } = &mut reply.item {
+        *phase = Some(codex_protocol::models::MessagePhase::Commentary);
+    }
+    let next = entry(4, user_message("also check the docs"));
+    let mut summary = entry(5, assistant_message("synthetic summary"));
+    summary.metadata.as_mut().unwrap().compaction_output = true;
+    let history = [
+        first.clone(),
+        entry(2, assistant_message("older")),
+        reply.clone(),
+        next.clone(),
+        summary,
+    ];
+    let marker = ResponseItemEnvelope::new(user_message(&format!(
+        "{}\nsummary",
+        crate::compact::SUMMARY_PREFIX
+    )));
+    let mut replacement = vec![first.clone(), next.clone(), marker.clone()];
+    super::compaction_replacement::retain_last_reply(&history, &mut replacement);
+    super::compaction_replacement::retain_last_reply(&history, &mut replacement);
+    assert_eq!(replacement, vec![first, reply.clone(), next, marker]);
+    reply.metadata.as_mut().unwrap().retain_across_windows = Some(false);
+    let mut excluded = Vec::new();
+    super::compaction_replacement::retain_last_reply(&[reply], &mut excluded);
+    assert!(excluded.is_empty());
+}
+
+#[test_case::test_case(true; "enabled")]
+#[test_case::test_case(false; "disabled")]
+#[tokio::test]
+async fn tool_memory_new_context_window_keeps_only_latest_reply(enabled: bool) {
+    let (session, turn, _rx) = make_session_and_context_with_auth_and_config_and_rx(
+        CodexAuth::from_api_key("Test API Key"),
+        Vec::new(),
+        |config| {
+            if enabled {
+                config.features.enable(Feature::OnDemandMemory).unwrap();
+            }
+        },
+    )
+    .await;
+    session
+        .record_conversation_items(
+            &turn,
+            turn.model_info(),
+            &[
+                assistant_message("older"),
+                assistant_message("the latest reply"),
+            ],
+        )
+        .await;
+    let step = session
+        .capture_step_context(Arc::clone(&turn), &CancellationToken::new())
+        .await
+        .unwrap();
+    let world = session
+        .build_world_state_for_step(&step, true)
+        .await
+        .unwrap();
+    session
+        .start_new_context_window(
+            &step,
+            Arc::new(world),
+            &codex_rollout_trace::CompactionTraceContext::disabled(),
+        )
+        .await;
+    let replies: Vec<_> = session
+        .clone_history()
+        .await
+        .raw_items()
+        .filter_map(crate::stream_events_utils::raw_assistant_output_text_from_item)
+        .collect();
+    assert_eq!(
+        replies,
+        if enabled {
+            vec!["the latest reply"]
+        } else {
+            vec![]
+        }
+    );
+}
+
 #[test_case::test_case(false; "replacement")]
 #[test_case::test_case(true; "cleared")]
 #[tokio::test]

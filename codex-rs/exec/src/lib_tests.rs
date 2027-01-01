@@ -523,6 +523,22 @@ fn turn_items_for_thread_returns_matching_turn_items() {
 }
 
 #[test]
+fn note_only_messages_do_not_replace_visible_answers() {
+    let message = |text: &str| AppServerThreadItemPayload::AgentMessage {
+        id: "msg".to_string(),
+        text: text.to_string(),
+        phase: None,
+        file_environment: None,
+        memory_citation: None,
+        delivery: None,
+        moderation: None,
+        questions: None,
+    };
+    assert!(note_only(&message("")));
+    assert!(!note_only(&message("visible answer")));
+}
+
+#[test]
 fn should_backfill_turn_completed_items_backfills_persisted_summaries_only() {
     let notification =
         ServerNotification::TurnCompleted(codex_app_server_protocol::TurnCompletedNotification {

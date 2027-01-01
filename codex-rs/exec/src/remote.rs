@@ -345,6 +345,7 @@ async fn run_turn(
             turn_id: response.turn.id,
             pending_review: None,
             ephemeral: thread.ephemeral,
+            codexe_notes: false,
             history_mode: thread.history_mode,
         },
         processor,

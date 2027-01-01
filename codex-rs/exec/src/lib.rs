@@ -1020,6 +1020,9 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         );
     }
 
+    let codexe_notes = config.features.enabled(Feature::OnDemandMemory)
+        && !config.ephemeral
+        && output_schema_path.is_none();
     let mut event_processor: Box<dyn EventProcessor> = match json_mode {
         true => Box::new(EventProcessorWithJsonOutput::new(last_message_file.clone())),
         false => Box::new(EventProcessorWithHumanOutput::create_with_ansi(
@@ -1582,6 +1585,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             follow_goals,
             pending_review,
             ephemeral: config.ephemeral,
+            codexe_notes,
             history_mode,
         },
         event_processor,
@@ -1597,6 +1601,7 @@ struct ExecTurn {
     follow_goals: bool,
     pending_review: Option<Turn>,
     ephemeral: bool,
+    codexe_notes: bool,
     history_mode: ThreadHistoryMode,
 }
 
@@ -1645,6 +1650,7 @@ async fn finish_turn(
         follow_goals,
         mut pending_review,
         ephemeral: thread_ephemeral,
+        codexe_notes,
         history_mode,
     } = turn;
     let root_turn_id = task_id.clone();
@@ -1788,6 +1794,21 @@ async fn finish_turn(
                         warn!("{err}");
                     }
 
+                    // A standalone work note has no visible text after extraction. Keep it
+                    // in history, but never let it overwrite the last real answer.
+                    if codexe_notes {
+                        match &mut notification {
+                            ServerNotification::ItemCompleted(done)
+                                if note_only(&done.item.payload) =>
+                            {
+                                continue;
+                            }
+                            ServerNotification::TurnCompleted(done) => {
+                                done.turn.items.retain(|item| !note_only(&item.payload));
+                            }
+                            _ => {}
+                        }
+                    }
                     // Exec announces the review before Git resolves its target. If setup
                     // fails, no task exists to send the matching completion.
                     if let ServerNotification::ItemCompleted(item) = &notification
@@ -2239,6 +2260,12 @@ fn session_configured_from_thread_response(
 
 fn lagged_event_warning_message(skipped: usize) -> String {
     format!("in-process app-server event stream lagged; dropped {skipped} events")
+}
+
+fn note_only(item: &ThreadItemPayload) -> bool {
+    matches!(item, ThreadItemPayload::AgentMessage {
+        text, questions: None, moderation: None, memory_citation: None, delivery: None, ..
+    } if text.is_empty())
 }
 
 fn should_process_notification(

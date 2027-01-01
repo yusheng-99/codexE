@@ -79,7 +79,7 @@ fn tool_memory_projects_the_latest_two_replies_and_tool_results_without_mutating
         history.push(result);
     }
     let mut wire = history.clone();
-    project(&mut wire, false);
+    project(&mut wire, Mode::Strict);
     let replies = wire
         .iter()
         .filter_map(|e| last_assistant_message_from_item(&e.item, false))
@@ -113,7 +113,7 @@ fn tool_memory_projects_the_latest_two_replies_and_tool_results_without_mutating
         ]
     );
     assert_eq!(outputs(&history)[0].1, "original-1");
-    project(&mut history, false);
+    project(&mut history, Mode::Strict);
     assert_eq!(history, wire);
 }
 
@@ -131,7 +131,7 @@ fn tool_memory_replaces_old_lookups_but_keeps_unrelated_namespaces() {
             json!({"type":"function_call_output","call_id":id,"output":id}),
         ));
     }
-    project(&mut history, false);
+    project(&mut history, Mode::Strict);
     let bodies: Vec<_> = history
         .iter()
         .filter_map(|e| {
@@ -206,6 +206,62 @@ fn cache_call(step: u64, len: usize) -> [ResponseItemEnvelope; 2] {
 }
 
 #[test]
+fn tool_memory_lean_shows_only_archived_text_and_keeps_originals_in_history() {
+    let user = |step, text| {
+        entry(
+            step,
+            json!({"type":"message","role":"user","content":[
+        {"type":"input_text","text":text}]}),
+        )
+    };
+    let data = format!(
+        "start\n{}\nfn update_window() {{}}\n{}\ntail",
+        "left\n".repeat(1400),
+        "right\n".repeat(1300)
+    );
+    let [call, mut result] = cache_call(1, 0);
+    let ResponseItem::CustomToolCallOutput { output, .. } = &mut result.item else {
+        unreachable!()
+    };
+    output.body = FunctionCallOutputBody::Text(data.clone());
+    let mut history = vec![user(0, "Fix updateWindow"), call, result.clone()];
+    let mut projected = history.clone();
+    project(&mut projected, Mode::Lean);
+    let text = |entry: &ResponseItemEnvelope| {
+        tool_memory::plain_text(&tool_result(&entry.item).unwrap().1.body).unwrap()
+    };
+    let view = text(projected.last().unwrap());
+    assert!(view.contains("id=saved-1"));
+    assert!(view.contains("fn update_window"));
+    assert!(view.len() < data.len());
+    history.push(user(2, "Now check another function"));
+    let mut next = history.clone();
+    project(&mut next, Mode::Lean);
+    assert!(next.starts_with(&projected));
+    project(&mut history, Mode::CacheFirst);
+    assert_eq!(text(&history[history.len() - 2]), data);
+
+    let mut unarchived = result.clone();
+    unarchived.metadata = None;
+    let mut failed = result.clone();
+    let ResponseItem::CustomToolCallOutput { output, .. } = &mut failed.item else {
+        unreachable!()
+    };
+    output.success = Some(false);
+    let mut mixed = result;
+    let ResponseItem::CustomToolCallOutput { output, .. } = &mut mixed.item else {
+        unreachable!()
+    };
+    output.body=serde_json::from_value(json!([
+        {"type":"input_text","text":data},{"type":"input_image","image_url":"data:image/png;base64,AA=="}
+    ])).unwrap();
+    let protected = [unarchived, failed, mixed];
+    let mut copy = protected.clone();
+    excerpt::select(&mut copy);
+    assert_eq!(protected, copy);
+}
+
+#[test]
 fn tool_memory_cache_first_preserves_previous_requests_and_server_outputs() {
     let mut history = vec![entry(
         0,
@@ -213,13 +269,13 @@ fn tool_memory_cache_first_preserves_previous_requests_and_server_outputs() {
         "content":[{"type":"input_text","text":"original request"}]}),
     )];
     let mut previous = history.clone();
-    project(&mut previous, true);
+    project(&mut previous, Mode::CacheFirst);
     for step in 1..=8 {
         let pair = cache_call(step, 4_096);
         previous.push(pair[0].clone());
         history.extend(pair);
         let mut wire = history.clone();
-        project(&mut wire, true);
+        project(&mut wire, Mode::CacheFirst);
         assert!(wire.starts_with(&previous));
         assert_eq!(wire.len(), previous.len() + 1);
         previous = wire;
@@ -227,7 +283,7 @@ fn tool_memory_cache_first_preserves_previous_requests_and_server_outputs() {
     let reply = reply(9);
     history.push(reply);
     let mut wire = history.clone();
-    project(&mut wire, true);
+    project(&mut wire, Mode::CacheFirst);
     assert!(wire.starts_with(&previous));
     let last = last_assistant_message_from_item(&wire.last().unwrap().item, false).unwrap();
     assert_eq!(last, "answer-9\n<codexe_note>步骤 9</codexe_note>");
@@ -253,7 +309,7 @@ fn tool_memory_batches_only_recoverable_large_outputs_and_protects_a_large_tail(
     history.extend(cache_call(6, 3000));
     history.extend(cache_call(7, 3000));
     let mut wire = history.clone();
-    project(&mut wire, true);
+    project(&mut wire, Mode::CacheFirst);
     let lengths = wire
         .iter()
         .filter_map(|e| tool_result(&e.item).map(|(_, o)| text_bytes(o)))
@@ -262,7 +318,7 @@ fn tool_memory_batches_only_recoverable_large_outputs_and_protects_a_large_tail(
     assert_eq!(lengths[1], 100);
     assert_eq!(lengths[4..], [BATCH_BYTES, 3000, 3000]);
     history.extend(cache_call(8, 3000));
-    project(&mut history, true);
+    project(&mut history, Mode::CacheFirst);
     assert!(history.starts_with(&wire));
 }
 
@@ -283,9 +339,9 @@ fn tool_memory_cache_first_keeps_checkpoint_fallbacks_and_new_notes_once() {
         json!({"type":"function_call","call_id":"xyz","name":"lookup","arguments":"{}"}),
     ));
     let mut first = history.clone();
-    project(&mut first, true);
+    project(&mut first, Mode::CacheFirst);
     history.extend(cache_call(7, 10));
-    project(&mut history, true);
+    project(&mut history, Mode::CacheFirst);
     assert!(history.starts_with(&first));
     let text = history
         .iter()

@@ -555,6 +555,8 @@ pub enum Feature {
     OnDemandMemory,
     /// Preserve the on-demand memory prompt prefix between batch evictions.
     CacheFirstMemory,
+    /// Use focused excerpts of large archived text in cache-first mode.
+    LeanToolOutput,
     /// Track and report a shared token budget across a session's agent threads.
     RolloutBudget,
     /// Append trusted response configuration items when the selected reasoning effort changes.
@@ -2840,6 +2842,13 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::CacheFirstMemory,
         audience: Audience::General,
         key: "cache_first_memory",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
+        id: Feature::LeanToolOutput,
+        audience: Audience::General,
+        key: "lean_tool_output",
         stage: Stage::UnderDevelopment,
         default_enabled: false,
     },

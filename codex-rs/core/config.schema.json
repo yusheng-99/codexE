@@ -1234,6 +1234,9 @@
             "js_repl_tools_only": {
               "type": "boolean"
             },
+            "lean_tool_output": {
+              "type": "boolean"
+            },
             "local_thread_store_compression": {
               "type": "boolean"
             },
@@ -9054,6 +9057,9 @@
           "type": "boolean"
         },
         "js_repl_tools_only": {
+          "type": "boolean"
+        },
+        "lean_tool_output": {
           "type": "boolean"
         },
         "local_thread_store_compression": {

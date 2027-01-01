@@ -2191,14 +2191,8 @@ async fn run_sampling_request(
             (responses_metadata.predecessor_response_ids, reports) =
                 input.pending_reports.prepare(source, &projected);
         }
-        if crate::codexe::enabled(&step_context) {
-            crate::codexe::project(
-                &mut projected,
-                turn_context
-                    .config
-                    .features
-                    .enabled(Feature::CacheFirstMemory),
-            );
+        if let Some(mode) = crate::codexe::mode(&step_context) {
+            crate::codexe::project(&mut projected, mode);
         }
         let mut prompt_input = projected
             .into_iter()
@@ -3374,7 +3368,7 @@ async fn try_run_sampling_request(
         .turn_timing_state
         .track_sampled_text(&cancellation_token);
     let mut assistant_message_stream_parsers = AssistantMessageStreamParsers::new(plan_mode);
-    let mut note_filter = crate::codexe::enabled(&step_context).then(crate::codexe::note_parser);
+    let mut note_filter = crate::codexe::mode(&step_context).map(|_| crate::codexe::note_parser());
     let mut plan_mode_state =
         plan_mode.then(|| PlanModeStreamState::new(unfinished_plan_id.clone()));
     let defer_streamed_turn_items_for_contributors =

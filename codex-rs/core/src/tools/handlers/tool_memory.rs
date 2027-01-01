@@ -11,6 +11,7 @@ use crate::tools::flat_tool_name;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
 use codex_features::Feature;
+use codex_protocol::DEFAULT_FUNCTION_NAMESPACE;
 use codex_protocol::ThreadId;
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputContentItem;
@@ -23,11 +24,61 @@ use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use serde::Deserialize;
+use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 const SEARCH: &str = "memory_search";
 const READ: &str = "memory_read";
+
+// Responses Lite accepts incremental declarations. Keep the common tool list and base
+// instructions together, and introduce only our two additions at the end of that prefix.
+pub(crate) fn split_declarations(prefix: &mut [ResponseItem]) -> Option<ResponseItem> {
+    for item in prefix {
+        let ResponseItem::AdditionalTools {
+            id: None,
+            role,
+            tools,
+        } = item
+        else {
+            continue;
+        };
+        if role != "developer" {
+            continue;
+        }
+        for namespace in Arc::make_mut(tools) {
+            if namespace["type"] != "namespace" || namespace["name"] != DEFAULT_FUNCTION_NAMESPACE {
+                continue;
+            }
+            let Some(members) = namespace.get_mut("tools").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            if members.len() <= 2
+                || ![SEARCH, READ].into_iter().all(|name| {
+                    members
+                        .iter()
+                        .any(|t| t["type"] == "function" && t["name"] == name)
+                })
+            {
+                continue;
+            }
+            let additions = members
+                .extract_if(.., |t| {
+                    t["type"] == "function" && matches!(t["name"].as_str(), Some(READ | SEARCH))
+                })
+                .collect();
+            let mut extra = namespace.clone();
+            extra["tools"] = Value::Array(additions);
+            return Some(ResponseItem::AdditionalTools {
+                id: None,
+                role: role.clone(),
+                tools: Arc::from([extra]),
+            });
+        }
+    }
+    None
+}
 
 pub(crate) fn available(step: &StepContext) -> bool {
     step.turn.config.features.enabled(Feature::OnDemandMemory)

@@ -33,8 +33,8 @@ pub(super) fn select(items: &mut [ResponseItemEnvelope]) {
             && text_bytes(output) > THRESHOLD
             && let Some(original) = tool_memory::plain_text(&output.body)
             && let Some(short) = excerpt(&original, &query, id)
-            && let (ResponseItem::FunctionCallOutput { output, .. }
-            | ResponseItem::CustomToolCallOutput { output, .. }) = &mut entry.item
+            && let ResponseItem::FunctionCallOutput { output, .. }
+            | ResponseItem::CustomToolCallOutput { output, .. } = &mut entry.item
         {
             output.body = FunctionCallOutputBody::Text(short);
         }
@@ -113,7 +113,7 @@ fn excerpt(text: &str, query: &str, id: &str) -> Option<String> {
         pos += line.len();
     }
     let mut result = format!(
-        "[Excerpt; full output archived. memory_read id={id}, or memory_search for a literal match.]\n"
+        "[Excerpt of archived output. memory_read id={id}, or memory_search for a literal match.]\n"
     );
     if best < 6 {
         let side = WINDOW / 2 + EDGE;

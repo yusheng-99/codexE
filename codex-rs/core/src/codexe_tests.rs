@@ -206,6 +206,57 @@ fn cache_call(step: u64, len: usize) -> [ResponseItemEnvelope; 2] {
 }
 
 #[test]
+fn tool_memory_extra_declarations_keep_the_shared_prefix_and_other_namespaces() {
+    let declaration = |name: &str| json!({"type":"function","name":name,"description":format!("Use {name}"),"parameters":{"type":"object"}});
+    let ns = |name: &str, tools: Vec<serde_json::Value>| json!({"type":"namespace","name":name,"description":"shared","tools":tools});
+    let make = |tools: Vec<serde_json::Value>| -> ResponseItem {
+        serde_json::from_value(json!({"type":"additional_tools","role":"developer","tools":tools}))
+            .unwrap()
+    };
+    let exec = declaration("exec");
+    let search = declaration("memory_search");
+    let read = declaration("memory_read");
+    let wait = declaration("wait");
+    let other = ns("remote", vec![exec.clone(), search.clone(), read.clone()]);
+    let first = make(vec![
+        ns(
+            "functions",
+            vec![exec.clone(), search.clone(), read.clone(), wait.clone()],
+        ),
+        other.clone(),
+    ]);
+    let saved = first.clone();
+    let base=entry(0,json!({"type":"message","role":"developer","content":[{"type":"input_text","text":"common instructions"}]})).item;
+    let mut prefix = vec![first, base.clone()];
+    let additions = tool_memory::split_declarations(&mut prefix).unwrap();
+    assert_eq!(
+        prefix,
+        vec![
+            make(vec![
+                ns("functions", vec![exec.clone(), wait]),
+                other.clone()
+            ]),
+            base
+        ]
+    );
+    assert_eq!(
+        additions,
+        make(vec![ns("functions", vec![search.clone(), read.clone()])])
+    );
+    assert_ne!(prefix[0], saved);
+    assert!(tool_memory::split_declarations(&mut prefix).is_none());
+    for unsupported in [
+        make(vec![other]),
+        make(vec![ns("functions", vec![exec, search.clone()])]),
+        make(vec![ns("functions", vec![read, search])]),
+    ] {
+        let mut window = vec![unsupported.clone()];
+        assert!(tool_memory::split_declarations(&mut window).is_none());
+        assert_eq!(window, vec![unsupported]);
+    }
+}
+
+#[test]
 fn tool_memory_lean_shows_only_archived_text_and_keeps_originals_in_history() {
     let user = |step, text| {
         entry(

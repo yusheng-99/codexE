@@ -6121,6 +6121,13 @@ impl Session {
                 break;
             }
         }
+        if let Some(crate::codexe::Mode::CacheFirst | crate::codexe::Mode::Lean) =
+            crate::codexe::mode(step_context)
+            && let Some(tools) =
+                crate::tools::handlers::tool_memory::split_declarations(&mut prefix)
+        {
+            prefix.push(tools);
+        }
         // New context windows and compaction install these items directly into replacement history.
         for item in prefix.iter_mut().chain(&mut items) {
             item.set_turn_id_if_missing(&turn_context.sub_id);

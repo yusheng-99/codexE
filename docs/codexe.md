@@ -36,19 +36,16 @@
 
 仓库不跟踪编译产物。使用 [上游构建环境](../codex-rs/README.md) 和 `codex-rs/rust-toolchain.toml` 指定的工具链。Windows x64 需要 MSVC、Windows SDK、CMake、Ninja 和 Python。预编译 V8 的版本、校验清单与环境变量见 [上游工作流](../.github/actions/setup-rusty-v8/action.yml) 和 [源码准备脚本](../.github/scripts/prebuilt_v8_source.py)。
 
-在已配置好构建环境的开发者 PowerShell 里，从仓库根目录运行以下命令。
+在已配置好构建环境的开发者 PowerShell 里，从仓库根目录运行以下命令。上游打包脚本会校验并放入对应的 ripgrep、执行器和 Windows 沙箱组件，需要一个空的输出目录。
 
 ```powershell
+$env:CODEX_REPO_ROOT = $PWD.Path
+$env:STABLE_GIT_COMMIT = git rev-parse HEAD
 Set-Location codex-rs
 cargo test --locked -p codex-state --lib tool_archive
 cargo test --locked -p codex-core --lib tool_memory
-$bins = 'codex','codex-code-mode-host','codex-exec-server','codex-command-runner','codex-windows-sandbox-setup','codex-windows-managed-deny-probe'
-$binArgs = foreach ($bin in $bins) { '--bin'; $bin }
-cargo build --locked --release @binArgs
-if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
-New-Item -ItemType Directory -Force -Path ..\dist | Out-Null
-foreach ($bin in $bins) { Copy-Item -LiteralPath "$target\release\$bin.exe" -Destination ..\dist }
 Set-Location ..
+python scripts/build_codex_package.py --target x86_64-pc-windows-msvc --cargo-profile release --package-dir dist
+if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 .\CodexE.cmd --version
 ```

@@ -118,6 +118,33 @@ fn tool_memory_projects_the_latest_two_replies_and_tool_results_without_mutating
 }
 
 #[test]
+fn tool_memory_replaces_old_lookups_but_keeps_unrelated_namespaces() {
+    let mut history = Vec::new();
+    for (id, ns) in [("a", "functions"), ("b", "other"), ("c", ""), ("d", "")] {
+        history.push(entry(
+            1,
+            json!({"type":"function_call","namespace":ns,"call_id":id,
+            "name":"memory_read","arguments":"{}"}),
+        ));
+        history.push(entry(
+            1,
+            json!({"type":"function_call_output","call_id":id,"output":id}),
+        ));
+    }
+    project(&mut history);
+    let bodies: Vec<_> = history
+        .iter()
+        .filter_map(|e| {
+            tool_result(&e.item).map(|(_, result)| result.text_content().unwrap().to_string())
+        })
+        .collect();
+    assert_eq!(
+        bodies,
+        ["[Older memory lookup. Repeat if needed.]", "b", "c", "d"]
+    );
+}
+
+#[test]
 fn tool_memory_keeps_every_step_once_after_checkpoints_resume_and_rollback() {
     let mut history = (1..=45).map(reply).collect::<Vec<_>>();
     for n in [46, 47] {

@@ -15,6 +15,7 @@ use codex_utils_stream_parser::InlineHiddenTagParser;
 use codex_utils_stream_parser::InlineTagSpec;
 use codex_utils_stream_parser::StreamTextParser;
 use std::collections::BTreeMap;
+use std::collections::HashSet;
 
 pub(crate) const RECENT: usize = 2;
 const OPEN: &str = "<codexe_note>";
@@ -182,15 +183,23 @@ pub(crate) fn project(items: &mut Vec<ResponseItemEnvelope>) {
         replies -= 1;
         replies < RECENT
     });
+    let lookups: HashSet<_> = items
+        .iter()
+        .filter_map(|e| tool_memory::lookup_id(&e.item))
+        .collect();
     let mut remaining = RECENT;
     for entry in items.iter_mut().rev() {
-        let output = match &mut entry.item {
+        let (call_id, output) = match &mut entry.item {
             ResponseItem::FunctionCallOutput {
-                call_id: Some(_),
+                call_id: Some(id),
                 output,
                 ..
             }
-            | ResponseItem::CustomToolCallOutput { output, .. } => output,
+            | ResponseItem::CustomToolCallOutput {
+                call_id: id,
+                output,
+                ..
+            } => (id, output),
             _ => continue,
         };
         if remaining > 0 {
@@ -204,6 +213,10 @@ pub(crate) fn project(items: &mut Vec<ResponseItemEnvelope>) {
             .and_then(|m| m.archive_id.as_deref())
         {
             output.body = FunctionCallOutputBody::Text(format!("[Archived: memory_read id={id}]"));
+        } else if lookups.contains(call_id) && output.success != Some(false) {
+            // Lookup results are reproducible from their arguments. Do not archive them recursively.
+            output.body =
+                FunctionCallOutputBody::Text("[Older memory lookup. Repeat if needed.]".into());
         }
     }
     let first = items

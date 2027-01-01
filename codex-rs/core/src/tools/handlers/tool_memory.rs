@@ -43,6 +43,22 @@ pub(crate) fn enabled_for(step: &StepContext, tool: &ToolName) -> bool {
     available(step) && !(tool.is_default_namespace() && matches!(tool.name.as_str(), SEARCH | READ))
 }
 
+pub(crate) fn lookup_id(item: &ResponseItem) -> Option<String> {
+    match item {
+        ResponseItem::FunctionCall {
+            name,
+            namespace,
+            call_id,
+            ..
+        } if matches!(name.as_str(), SEARCH | READ)
+            && ToolName::new(namespace.clone(), name).is_default_namespace() =>
+        {
+            Some(call_id.clone())
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn plain_content(items: &[FunctionCallOutputContentItem]) -> Option<String> {
     let parts = items
         .iter()

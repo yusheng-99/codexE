@@ -64,6 +64,7 @@ use crate::tools::handlers::request_user_input_spec::AsyncUserToolNamespace;
 use crate::tools::handlers::request_user_input_spec::MESSAGE_USER_NAMESPACE;
 use crate::tools::handlers::request_user_input_spec::REQUEST_USER_INPUT_ASYNC_TOOL_NAME;
 use crate::tools::handlers::request_user_input_spec::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME;
+use crate::tools::handlers::tool_memory::MemoryTool;
 use crate::tools::handlers::tool_search_spec::ToolSearchSourceListing;
 use crate::tools::handlers::view_image_spec::ViewImageToolOptions;
 use crate::tools::hosted_spec::WebSearchToolOptions;
@@ -1615,6 +1616,12 @@ fn add_core_utility_tools(
 
     if turn_context.config.update_plan_enabled {
         registry.add(PlanHandler);
+    }
+
+    if features.enabled(Feature::OnDemandMemory) && !turn_context.config.ephemeral {
+        // A read nested inside exec could itself be archived as a new cell result.
+        registry.add_with_exposure(MemoryTool::Search, ToolExposure::DirectModelOnly);
+        registry.add_with_exposure(MemoryTool::Read, ToolExposure::DirectModelOnly);
     }
 
     if features.enabled(Feature::DeferredExecutor) {

@@ -125,11 +125,12 @@ impl CodeModeWaitHandler {
                 let cell_id = codex_code_mode::CellId::new(args.cell_id);
                 let code_mode = &exec.session.services.code_mode_service;
                 let yielded = code_mode.dispatch_broker.yielded_cell(&cell_id);
+                let max_output_tokens = super::host_output_limit(&step_context, args.max_tokens);
                 let wait_response = if args.terminate {
                     code_mode
                         .terminate(codex_code_mode::TerminateRequest {
                             cell_id: cell_id.clone(),
-                            max_output_tokens: args.max_tokens,
+                            max_output_tokens,
                         })
                         .await
                 } else {
@@ -138,7 +139,7 @@ impl CodeModeWaitHandler {
                             codex_code_mode::WaitRequest {
                                 cell_id: cell_id.clone(),
                                 yield_time_ms: args.yield_time_ms,
-                                max_output_tokens: args.max_tokens,
+                                max_output_tokens,
                             },
                             step_context.preempt.clone(),
                         )
@@ -214,7 +215,7 @@ impl CodeModeWaitHandler {
                     .code_mode_host_duration()
                     .unwrap_or_else(|| started_at.elapsed());
                 Ok(boxed_tool_output(handle_runtime_response(
-                    &step_context.settings.model_info,
+                    &step_context,
                     wait_response.into(),
                     args.max_tokens,
                     code_mode.output_truncation(),

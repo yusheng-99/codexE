@@ -1023,6 +1023,25 @@ async fn request_user_input_tool_respects_experimental_config_gate() {
 }
 
 #[tokio::test]
+async fn tool_memory_requires_opt_in_and_persistent_history() {
+    let names = ["memory_search", "memory_read"];
+    for (enabled, ephemeral) in [(false, false), (true, false), (true, true)] {
+        let plan = probe(|turn| {
+            set_feature(turn, Feature::OnDemandMemory, enabled);
+            update_config(turn, |config| config.ephemeral = ephemeral);
+        })
+        .await;
+        if enabled && !ephemeral {
+            plan.assert_visible_contains(&names);
+            plan.assert_registered_contains(&names);
+        } else {
+            plan.assert_visible_lacks(&names);
+            plan.assert_registered_lacks(&names);
+        }
+    }
+}
+
+#[tokio::test]
 async fn update_plan_tool_respects_config_gate() {
     let disabled = probe(|_| {}).await;
     disabled.assert_visible_lacks(&["update_plan"]);

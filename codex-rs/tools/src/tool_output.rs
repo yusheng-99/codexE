@@ -51,6 +51,11 @@ pub trait ToolOutput: Send {
 
     fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem;
 
+    /// Text captured before the producer applied its model budget. Never include hidden fields.
+    fn text_before_truncation(&self) -> Option<String> {
+        None
+    }
+
     /// Borrows the underlying MCP result when it has not been replaced by another output.
     fn mcp_result(&self) -> Option<&CallToolResult> {
         None
@@ -142,6 +147,10 @@ where
 
     fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
         (**self).to_response_item(call_id, payload)
+    }
+
+    fn text_before_truncation(&self) -> Option<String> {
+        (**self).text_before_truncation()
     }
 
     fn post_tool_use_id(&self, call_id: &str) -> String {

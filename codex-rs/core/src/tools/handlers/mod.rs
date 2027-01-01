@@ -32,6 +32,7 @@ pub(crate) mod shell_spec;
 mod sleep;
 mod test_sync;
 pub(crate) mod test_sync_spec;
+pub(crate) mod tool_memory;
 mod tool_search;
 pub(crate) mod tool_search_spec;
 pub(crate) mod unified_exec;

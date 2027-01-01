@@ -131,7 +131,7 @@ pub(super) fn fields(path: &str) -> &'static str {
             memories memory_tool mentions_v2 model_catalog_in_context multi_agent multi_agent_mode
             multi_agent_v2 multi_agent_v2_dynamic_tools multi_env_copy_file multi_environment_mcp network_proxy
             non_prefixed_mcp_tool_names nonfatal_clock_read_errors omit_app_server_notification_media
-            omit_skill_descriptions output_token_replay per_environment_context personality
+            omit_skill_descriptions on_demand_memory output_token_replay per_environment_context personality
             plugin_discovery_prefetch plugin_hooks plugin_sharing plugins powershell_shell_version
             prediction_preserve_parent_tools prefer_mxc prevent_idle_sleep psp realtime_conversation
             realtime_frames_local reasoning_effort_override recommended_plugins remote_compaction_v2

@@ -87,7 +87,10 @@ impl CodeModeExecuteHandler {
                     enabled_tools,
                     source: args.code.clone(),
                     yield_time_ms: args.yield_time_ms,
-                    max_output_tokens: args.max_output_tokens,
+                    max_output_tokens: super::host_output_limit(
+                        &step_context,
+                        args.max_output_tokens,
+                    ),
                 },
                 Arc::clone(&step_context),
             )
@@ -155,7 +158,7 @@ impl CodeModeExecuteHandler {
             .code_mode_host_duration()
             .unwrap_or_else(|| started_at.elapsed());
         Ok(handle_runtime_response(
-            &step_context.settings.model_info,
+            &step_context,
             response,
             args.max_output_tokens,
             code_mode.output_truncation(),

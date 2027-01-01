@@ -22,6 +22,7 @@ use crate::tools::context::AbortedToolOutput;
 use crate::tools::context::SharedTurnDiffTracker;
 use crate::tools::context::ToolCallState;
 use crate::tools::context::ToolPayload;
+use crate::tools::handlers::tool_memory;
 use crate::tools::lifecycle::notify_tool_aborted;
 use crate::tools::registry::AnyToolResult;
 use crate::tools::registry::RegisteredTool;
@@ -151,10 +152,11 @@ impl ToolCallRuntime {
         let recorder = self.session.services.executed_tool_calls.clone();
         let context_ids = self.session.context_ids.clone();
         let recorded_call = recorder.prepare_direct_call(&call, &source, &self.step_context);
+        let thread_id = self.session.thread_id;
         let step_context = Arc::clone(&self.step_context);
         let call_state = Arc::new(ToolCallState::default());
         let future = self.handle_tool_call_with_source(
-            step_context,
+            Arc::clone(&step_context),
             call,
             source,
             cancellation_token,
@@ -169,7 +171,22 @@ impl ToolCallRuntime {
                     if let Some((call, _)) = recorded_call.as_mut() {
                         call.set_tool_result_metadata(result.result.tool_result_metadata());
                     }
-                    result.into_response(file_backed_tool_audio)
+                    if tool_memory::enabled_for(&step_context, &error_call.tool_name) {
+                        // Only archive accepted model results, after hooks and outside nested JS calls.
+                        let original = result.result.text_before_truncation();
+                        let mut response = result.into_response(file_backed_tool_audio);
+                        tool_memory::archive(
+                            &step_context.turn.config.sqlite,
+                            thread_id,
+                            &error_call.tool_name,
+                            &mut response.item,
+                            original,
+                        )
+                        .await;
+                        response
+                    } else {
+                        result.into_response(file_backed_tool_audio)
+                    }
                 }
                 Err(FunctionCallError::Fatal(message)) => return Err(CodexErr::Fatal(message)),
                 Err(other) => {

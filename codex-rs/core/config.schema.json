@@ -1315,6 +1315,9 @@
             "omit_tool_namespace_descriptions": {
               "type": "boolean"
             },
+            "on_demand_memory": {
+              "type": "boolean"
+            },
             "output_token_replay": {
               "type": "boolean"
             },
@@ -9129,6 +9132,9 @@
           "type": "boolean"
         },
         "omit_tool_namespace_descriptions": {
+          "type": "boolean"
+        },
+        "on_demand_memory": {
           "type": "boolean"
         },
         "output_token_replay": {

@@ -248,6 +248,13 @@ impl ToolOutput for McpToolOutput {
         Some(&self.result)
     }
 
+    fn text_before_truncation(&self) -> Option<String> {
+        let payload = self
+            .result
+            .as_function_call_output_payload(self.output_mode);
+        super::handlers::tool_memory::large_text(&payload.body)
+    }
+
     fn tool_result_metadata(&self) -> ToolResultMetadata {
         if !self.result_metadata_capture_allowed {
             return ToolResultMetadata::default();
@@ -512,6 +519,22 @@ pub struct ExecCommandToolOutput {
 }
 
 impl ToolOutput for ExecCommandToolOutput {
+    fn text_before_truncation(&self) -> Option<String> {
+        if self.raw_output.text.len() <= super::handlers::tool_memory::ARCHIVE_BYTES {
+            return None;
+        }
+        let header = self.response_header();
+        let omitted = self.raw_output.omitted_bytes;
+        let text = &self.raw_output.text;
+        if omitted > 0 {
+            Some(format!(
+                "{header}\n[Collection omitted {omitted} bytes.]\n{text}"
+            ))
+        } else {
+            Some(format!("{header}\n{text}"))
+        }
+    }
+
     fn log_output(&self) -> String {
         // The telemetry budget must not inherit the model's output-token limit.
         let output = self

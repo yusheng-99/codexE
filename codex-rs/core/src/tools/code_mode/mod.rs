@@ -43,6 +43,7 @@ use crate::tools::call_trace;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::SharedTurnDiffTracker;
 use crate::tools::context::ToolPayload;
+use crate::tools::handlers::tool_memory;
 use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::router::ToolCall;
 use crate::tools::router::ToolCallSource;
@@ -280,8 +281,18 @@ impl CodeModeService {
     }
 }
 
+// The host still bounds collection. Apply the caller's smaller limit after capturing text.
+fn host_output_limit(step: &StepContext, requested: Option<usize>) -> Option<usize> {
+    if tool_memory::available(step) {
+        let retained = TruncationPolicy::Bytes(codex_code_mode::host::BOUNDED_OUTPUT_MAX_BYTES);
+        Some(retained.token_budget().max(requested.unwrap_or_default()))
+    } else {
+        requested
+    }
+}
+
 fn handle_runtime_response(
-    model_info: &codex_protocol::openai_models::ModelInfo,
+    step: &StepContext,
     response: RuntimeResponse,
     max_output_tokens: Option<usize>,
     output_truncation: CodeModeOutputTruncation,
@@ -289,7 +300,7 @@ fn handle_runtime_response(
     experimental_show_cell_overhead: bool,
 ) -> CodeModeToolOutput {
     let script_status = format_script_status(&response);
-    let supports_original = can_request_original_image_detail(model_info);
+    let supports_original = can_request_original_image_detail(&step.settings.model_info);
     let host_duration = response
         .code_mode_host_duration()
         .filter(|_| experimental_show_cell_overhead);
@@ -306,20 +317,29 @@ fn handle_runtime_response(
     let mut content_items = into_function_call_output_content_items(content_items);
     sanitize_image_detail_items(supports_original, &mut content_items);
     let success = error_text.is_none();
-    if output_truncation == CodeModeOutputTruncation::Client {
-        if let Some(error_text) = error_text {
-            content_items.push(FunctionCallOutputContentItem::InputText {
-                text: format!("Script error:\n{error_text}"),
-            });
-        }
+    let client = output_truncation == CodeModeOutputTruncation::Client;
+    if client && let Some(error_text) = error_text {
+        content_items.push(FunctionCallOutputContentItem::InputText {
+            text: format!("Script error:\n{error_text}"),
+        });
+    }
+    let archive = tool_memory::available(step);
+    let original = if archive {
+        tool_memory::large_content(&content_items)
+    } else {
+        None
+    };
+    if client || archive {
         content_items = truncate_code_mode_result(content_items, max_output_tokens);
     }
-    CodeModeToolOutput::new(
+    let mut result = CodeModeToolOutput::new(
         FunctionToolOutput::from_content(content_items, Some(success)),
         script_status,
         wall_time,
         host_duration,
-    )
+    );
+    result.original = original;
+    result
 }
 
 fn format_script_status(response: &RuntimeResponse) -> String {

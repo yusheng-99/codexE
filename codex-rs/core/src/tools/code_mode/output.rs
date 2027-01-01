@@ -12,6 +12,7 @@ use crate::tools::context::ToolPayload;
 
 pub(super) struct CodeModeToolOutput {
     output: FunctionToolOutput,
+    pub(super) original: Option<String>,
     status: String,
     host_duration: Option<Duration>,
 }
@@ -33,6 +34,7 @@ impl CodeModeToolOutput {
         );
         Self {
             output,
+            original: None,
             status,
             host_duration,
         }
@@ -40,6 +42,10 @@ impl CodeModeToolOutput {
 }
 
 impl ToolOutput for CodeModeToolOutput {
+    fn text_before_truncation(&self) -> Option<String> {
+        self.original.clone()
+    }
+
     fn output_budget_applied(&self) -> bool {
         true
     }

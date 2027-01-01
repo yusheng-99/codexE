@@ -551,6 +551,8 @@ pub enum Feature {
     TokenBudget,
     /// Enables experimental context management.
     ContextManagement,
+    /// Archive large text tool outputs locally for on-demand retrieval.
+    OnDemandMemory,
     /// Track and report a shared token budget across a session's agent threads.
     RolloutBudget,
     /// Append trusted response configuration items when the selected reasoning effort changes.
@@ -2822,6 +2824,13 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::ContextManagement,
         audience: Audience::General,
         key: "context_management",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
+        id: Feature::OnDemandMemory,
+        audience: Audience::General,
+        key: "on_demand_memory",
         stage: Stage::UnderDevelopment,
         default_enabled: false,
     },

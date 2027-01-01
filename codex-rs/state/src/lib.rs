@@ -21,6 +21,7 @@ mod paths;
 mod runtime;
 mod sqlite;
 mod telemetry;
+pub mod tool_archive;
 
 pub use log_db::LogWriteFailureReporter;
 pub use model::CreatedProject;

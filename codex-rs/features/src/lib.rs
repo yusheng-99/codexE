@@ -553,6 +553,8 @@ pub enum Feature {
     ContextManagement,
     /// Keep recent replies and a per-call log, with local retrieval of older tool text.
     OnDemandMemory,
+    /// Preserve the on-demand memory prompt prefix between batch evictions.
+    CacheFirstMemory,
     /// Track and report a shared token budget across a session's agent threads.
     RolloutBudget,
     /// Append trusted response configuration items when the selected reasoning effort changes.
@@ -2831,6 +2833,13 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::OnDemandMemory,
         audience: Audience::General,
         key: "on_demand_memory",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
+        id: Feature::CacheFirstMemory,
+        audience: Audience::General,
+        key: "cache_first_memory",
         stage: Stage::UnderDevelopment,
         default_enabled: false,
     },

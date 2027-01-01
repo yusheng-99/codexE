@@ -1,4 +1,4 @@
-> **CodexE** · 基于 Codex CLI `rust-v0.180.0` 的独立实验分支。每次请求带上历次工作小结，保留最近两条模型回复和最近两条工具结果，较早的工具输出可按需检索。请看 [Windows 启动和使用说明](docs/codexe.md)。下方是上游项目的介绍和安装方式。
+> **CodexE** · 基于 Codex CLI `rust-v0.180.0` 的独立实验分支。保留历次工作小结，优先复用历史上下文，较早的大段工具输出可分批移出并按需检索。也可切回严格两条模式。请看 [Windows 启动和使用说明](docs/codexe.md)。下方是上游项目的介绍和安装方式。
 
 <p align="center"><strong>Codex CLI</strong> is a coding agent from OpenAI that runs locally on your computer.
 <p align="center">

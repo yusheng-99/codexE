@@ -2192,7 +2192,13 @@ async fn run_sampling_request(
                 input.pending_reports.prepare(source, &projected);
         }
         if crate::codexe::enabled(&step_context) {
-            crate::codexe::project(&mut projected);
+            crate::codexe::project(
+                &mut projected,
+                turn_context
+                    .config
+                    .features
+                    .enabled(Feature::CacheFirstMemory),
+            );
         }
         let mut prompt_input = projected
             .into_iter()

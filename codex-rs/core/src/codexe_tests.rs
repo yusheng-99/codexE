@@ -79,7 +79,7 @@ fn tool_memory_projects_the_latest_two_replies_and_tool_results_without_mutating
         history.push(result);
     }
     let mut wire = history.clone();
-    project(&mut wire);
+    project(&mut wire, false);
     let replies = wire
         .iter()
         .filter_map(|e| last_assistant_message_from_item(&e.item, false))
@@ -113,7 +113,7 @@ fn tool_memory_projects_the_latest_two_replies_and_tool_results_without_mutating
         ]
     );
     assert_eq!(outputs(&history)[0].1, "original-1");
-    project(&mut history);
+    project(&mut history, false);
     assert_eq!(history, wire);
 }
 
@@ -131,7 +131,7 @@ fn tool_memory_replaces_old_lookups_but_keeps_unrelated_namespaces() {
             json!({"type":"function_call_output","call_id":id,"output":id}),
         ));
     }
-    project(&mut history);
+    project(&mut history, false);
     let bodies: Vec<_> = history
         .iter()
         .filter_map(|e| {
@@ -181,4 +181,119 @@ fn tool_memory_local_fallback_does_not_copy_tool_data_or_opted_out_replies() {
         notes(&[call, output, excluded]),
         BTreeMap::from([(7, "Called lookup".to_string())])
     );
+}
+
+fn cache_call(step: u64, len: usize) -> [ResponseItemEnvelope; 2] {
+    let id = format!("call-{step}");
+    let call = entry(
+        step,
+        json!({"type":"custom_tool_call", "call_id":id, "name":"exec",
+        "input":format!("text({step})\n// codexe: finding-{step}.")}),
+    );
+    let mut result = entry(
+        step,
+        json!({"type":"custom_tool_call_output","call_id":id,
+        "output":[{"type":"input_text","text":"x".repeat(len)}]}),
+    );
+    result
+        .metadata
+        .as_mut()
+        .unwrap()
+        .codexe
+        .get_or_insert_default()
+        .archive_id = Some(format!("saved-{step}"));
+    [call, result]
+}
+
+#[test]
+fn tool_memory_cache_first_preserves_previous_requests_and_server_outputs() {
+    let mut history = vec![entry(
+        0,
+        json!({"type":"message","role":"user",
+        "content":[{"type":"input_text","text":"original request"}]}),
+    )];
+    let mut previous = history.clone();
+    project(&mut previous, true);
+    for step in 1..=8 {
+        let pair = cache_call(step, 4_096);
+        previous.push(pair[0].clone());
+        history.extend(pair);
+        let mut wire = history.clone();
+        project(&mut wire, true);
+        assert!(wire.starts_with(&previous));
+        assert_eq!(wire.len(), previous.len() + 1);
+        previous = wire;
+    }
+    let reply = reply(9);
+    history.push(reply);
+    let mut wire = history.clone();
+    project(&mut wire, true);
+    assert!(wire.starts_with(&previous));
+    let last = last_assistant_message_from_item(&wire.last().unwrap().item, false).unwrap();
+    assert_eq!(last, "answer-9\n<codexe_note>步骤 9</codexe_note>");
+    assert_eq!(
+        last_assistant_message_from_item(&history.last().unwrap().item, false).unwrap(),
+        "answer-9"
+    );
+}
+
+#[test]
+fn tool_memory_batches_only_recoverable_large_outputs_and_protects_a_large_tail() {
+    let mut history = Vec::new();
+    for (i, size) in [BATCH_BYTES, 100, BATCH_BYTES, 4_096]
+        .into_iter()
+        .enumerate()
+    {
+        history.extend(cache_call(i as u64 + 1, size));
+    }
+    let mut failed = cache_call(5, BATCH_BYTES);
+    failed[1].metadata.as_mut().unwrap().codexe = None;
+    history.extend(failed);
+    assert_eq!(batch_end(&history, &HashSet::new()), 0);
+    history.extend(cache_call(6, 3000));
+    history.extend(cache_call(7, 3000));
+    let mut wire = history.clone();
+    project(&mut wire, true);
+    let lengths = wire
+        .iter()
+        .filter_map(|e| tool_result(&e.item).map(|(_, o)| text_bytes(o)))
+        .collect::<Vec<_>>();
+    assert!(lengths[0] < 100 && lengths[2] < 100 && lengths[3] < 100);
+    assert_eq!(lengths[1], 100);
+    assert_eq!(lengths[4..], [BATCH_BYTES, 3000, 3000]);
+    history.extend(cache_call(8, 3000));
+    project(&mut history, true);
+    assert!(history.starts_with(&wire));
+}
+
+#[test]
+fn tool_memory_cache_first_keeps_checkpoint_fallbacks_and_new_notes_once() {
+    let prior = (1..=5).map(reply).collect::<Vec<_>>();
+    let mut history = vec![
+        entry(
+            0,
+            json!({"type":"message","role":"user","content":[{"type":"input_text","text":"task"}]}),
+        ),
+        reply(4),
+        reply(5),
+    ];
+    checkpoint(&prior, &mut history);
+    history.push(entry(
+        6,
+        json!({"type":"function_call","call_id":"xyz","name":"lookup","arguments":"{}"}),
+    ));
+    let mut first = history.clone();
+    project(&mut first, true);
+    history.extend(cache_call(7, 10));
+    project(&mut history, true);
+    assert!(history.starts_with(&first));
+    let text = history
+        .iter()
+        .filter_map(|e| last_assistant_message_from_item(&e.item, false))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for n in 1..=5 {
+        assert_eq!(text.matches(&format!("步骤 {n}")).count(), 1);
+    }
+    assert_eq!(text.matches("Called lookup").count(), 1);
 }

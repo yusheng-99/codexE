@@ -100,7 +100,7 @@ pub(super) fn fields(path: &str) -> &'static str {
             apply_patch_preserve_line_endings apply_patch_streaming_events apps apps_early_resource_discovery
             apps_mcp_path_override artifact async_compaction async_compaction_root_only auth_elicitation
             background_paginated_rollout_migration bedrock_setup_wizard browser_annotation_api browser_use
-            browser_use_external browser_use_full_cdp_access catalog_apps_instructions chronicle cli_daybreak
+            browser_use_external browser_use_full_cdp_access cache_first_memory catalog_apps_instructions chronicle cli_daybreak
             cli_resume_account_check code_mode code_mode_buffered_exec code_mode_host code_mode_host_grpc
             code_mode_host_output_truncation code_mode_interrupt code_mode_mcp_result_dedup code_mode_only
             code_mode_only_strict_3p_tools code_mode_prewarm code_mode_tool_description_first

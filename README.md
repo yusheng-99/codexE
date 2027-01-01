@@ -1,4 +1,4 @@
-> **CodexE** · 基于 Codex CLI `rust-v0.180.0` 的独立实验分支。保留历次工作小结，优先复用历史上下文，较早的大段工具输出可分批移出并按需检索。也可切回严格两条模式。请看 [Windows 启动和使用说明](docs/codexe.md)。下方是上游项目的介绍和安装方式。
+> **CodexE** · 基于 Codex CLI `rust-v0.180.0` 的独立实验分支。默认保留最近两条原文及所有工作小结。用 `.\CodexE.cmd --enable lean_tool_output` 可节选长工具输出，按需取回原文。详见 [Windows 启动、模式选择和费用估算](docs/codexe.md)。下方是上游项目的介绍和安装方式。
 
 <p align="center"><strong>Codex CLI</strong> is a coding agent from OpenAI that runs locally on your computer.
 <p align="center">
